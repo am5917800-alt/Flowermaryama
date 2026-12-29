@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>flawor.py — مريمه Tulip Bouquet</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #050208;
+      color: #f8e8f0;
+      font-family: "Courier New", Courier, monospace;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .window {
+      width: min(94vw, 460px);
+      height: min(86vh, 720px);
+      background: radial-gradient(circle at 50% 38%, #1e0a1a 0%, #07030a 68%, #020104 100%);
+      border: 1.5px solid #8a64ff;
+      border-radius: 10px;
+      box-shadow: 0 0 36px rgba(138, 100, 255, 0.28), 0 0 90px rgba(255, 90, 150, 0.14);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .titlebar {
+      height: 36px;
+      background: linear-gradient(90deg, #5d46c7, #8b6eff);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      font-size: 13px;
+      direction: ltr;
+      user-select: none;
+    }
+
+    .title-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: bold;
+    }
+
+    .title-btns {
+      display: flex;
+      gap: 12px;
+      font-size: 14px;
+      opacity: 0.9;
+    }
+
+    .stage {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .hud {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      direction: ltr;
+      font-size: 11px;
+      line-height: 1.5;
+      color: rgba(255, 224, 240, 0.88);
+      text-shadow: 0 0 8px rgba(255, 110, 175, 0.55);
+      pointer-events: none;
+    }
+
+    .hud .brand {
+      color: #ffd0e6;
+      font-weight: bold;
+    }
+
+    .controls {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      margin-top: 12px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      background: rgba(138, 100, 255, 0.16);
+      color: #f6e7ff;
+      border: 1px solid rgba(138, 100, 255, 0.65);
+      border-radius: 6px;
+      padding: 7px 14px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+
+    button:hover, button:active {
+      background: rgba(138, 100, 255, 0.35);
+      box-shadow: 0 0 12px rgba(138, 100, 255, 0.45);
+    }
+
+    .fullscreen .titlebar,
+    .fullscreen .controls {
+      display: none;
+    }
+    .fullscreen .window {
+      width: 100vw;
+      height: 100vh;
+      border: none;
+      border-radius: 0;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="window" id="win">
+    <div class="titlebar">
+      <div class="title-left">
+        <span>🐍</span>
+        <span>flawor.py</span>
+      </div>
+      <div class="title-btns">
+        <span>—</span>
+        <span>□</span>
+        <span>×</span>
+      </div>
+    </div>
+
+    <div class="stage">
+      <canvas id="c"></canvas>
+      <div class="hud">
+        <div class="brand">flawor.py</div>
+        <div id="hudStats">tulips 12 &nbsp; bloom 0%</div>
+        <div id="hudLetters">letters 0</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="replayBtn">إعادة التكوين</button>
+    <button id="pauseBtn">إيقاف البتلات</button>
+    <button id="fullBtn">ملء الشاشة</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    const hudStats = document.getElementById("hudStats");
+    const hudLetters = document.getElementById("hudLetters");
+
+    let W = 0, H = 0, dpr = 1;
+    let particles = [];
+    let messageParticles = [];
+    let petals = [];
+    let startTime = 0;
+    let bouquetDoneAt = null;
+    let petalsPaused = false;
+    let animId = null;
+
+    const MESSAGE_TEXT = "بحبك يا مريمه";
+    const ROSE_NAME_CHARS = ["م", "ر", "ي", "م", "ه", "♥"];
+
+    // توقيت الدورة الكاملة (بالملي ثانية)
+    const FADE_START_AFTER_DONE = 4600; // يبدأ يتلاشى بعد اكتمال البوكيه وظهور الجملة
+    const FADE_DURATION = 2600;         // مدة اللف والتلاشي الكامل
+    const RESTART_PAUSE = 900;          // وقفة قصيرة قبل إعادة التكوين تلقائيًا
+
+    const words = {
+      petal: ROSE_NAME_CHARS,
+      stem: ["stem", "leaf", "grow"],
+      paper: ["paper", "wrap", "craft"],
+      ribbon: ["ribbon", "bow", "love"]
+    };
+
+    function rand(min, max) {
+      return Math.random() * (max - min) + min;
+    }
+
+    function pick(arr) {
+      return arr[Math.floor(Math.random() * arr.length)];
+    }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = canvas.getBoundingClientRect();
+      W = rect.width;
+      H = rect.height;
+      canvas.width = Math.floor(W * dpr);
+      canvas.height = Math.floor(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      buildBouquet();
+    }
+
+    function buildMessageParticles(cx, cy, scale) {
+      const off = document.createElement("canvas");
+      const octx = off.getContext("2d");
+      const boxW = Math.min(W * 0.9, 380);
+      const boxH = Math.max(54, Math.round(68 * scale));
+      off.width = Math.floor(boxW);
+      off.height = Math.floor(boxH);
+
+      const fontSize = Math.max(24, Math.round(34 * scale));
+      octx.clearRect(0, 0, boxW, boxH);
+      octx.fillStyle = "#ffffff";
+      octx.font = `bold ${fontSize}px "Tahoma", "Arial", sans-serif`;
+      octx.textAlign = "center";
+      octx.textBaseline = "middle";
+      octx.direction = "rtl";
+      octx.fillText(MESSAGE_TEXT, boxW / 2, boxH / 2);
+
+      const img = octx.getImageData(0, 0, boxW, boxH).data;
+      const step = Math.max(4, Math.round(5 * scale));
+      const msgY = cy + 162 * scale;
+      const chars = ["م", "ر", "ي", "م", "ه", "♥", "❤", "ب", "ح", "ب", "ك"];
+      const list = [];
+
+      for (let y = 0; y < boxH; y += step) {
+        for (let x = 0; x < boxW; x += step) {
+          const idx = (y * boxW + x) * 4;
+          if (img[idx + 3] > 120) {
+            const tx = cx - boxW / 2 + x;
+            const ty = msgY - boxH / 2 + y;
+            const angle = Math.atan2(ty - msgY, tx - cx) + rand(-2.6, 2.6);
+            const dist = rand(140, 320) * scale;
+            const isHighlight = x > boxW * 0.45;
+            list.push({
+              tx,
+              ty,
+              sx: cx + Math.cos(angle) * dist,
+              sy: msgY + Math.sin(angle) * dist,
+              swirl: rand(-1.9, 1.9),
+              delay: (x / boxW) * 650 + rand(0, 420),
+              dur: rand(950, 1550),
+              ch: pick(chars),
+              color: isHighlight ? "#ffe0ef" : "#ff85b8",
+              glow: "rgba(255, 110, 175, 0.85)",
+              size: Math.max(8, Math.round(10.5 * scale))
+            });
+          }
+        }
+      }
+      return list;
+    }
+
+    function buildBouquet() {
+      particles = [];
+      petals = [];
+      bouquetDoneAt = null;
+
+      const cx = W * 0.5;
+      const cy = H * 0.41;
+      const scale = Math.min(W, H) / 430;
+      const cell = Math.max(7, Math.round(9 * scale));
+
+      const addCell = (gx, gy, type, color, glow, customChar = null) => {
+        const tx = cx + gx * scale;
+        const ty = cy + gy * scale;
+        const angle = Math.atan2(ty - cy, tx - cx) + rand(-2.8, 2.8);
+        const dist = rand(180, 420) * scale;
+        const wordList = words[type];
+        const ch = customChar || pick(wordList);
+        particles.push({
+          tx, ty,
+          sx: cx + Math.cos(angle) * dist,
+          sy: cy + Math.sin(angle) * dist,
+          swirl: rand(-1.8, 1.8),
+          delay: rand(0, 1400),
+          dur: rand(1200, 2100),
+          ch,
+          color,
+          glow,
+          size: cell * rand(0.9, 1.12),
+          type
+        });
+      };
+
+      // 1) غلاف البوكيه
+      for (let y = -70; y <= 125; y += 8) {
+        const t = (y + 70) / 195;
+        const halfW = t < 0.55 ? 128 - t * 145 : 48 + (t - 0.55) * 70;
+        for (let x = -halfW; x <= halfW; x += 8) {
+          const edge = Math.abs(x) > halfW - 14;
+          const color = edge ? "#f2dfc4" : (Math.random() > 0.4 ? "#cbb08c" : "#e3caa5");
+          addCell(x + rand(-1.5, 1.5), y + rand(-1.5, 1.5), "paper", color, "rgba(240, 210, 165, 0.28)");
+        }
+      }
+
+      // 2) السيقان والأوراق
+      for (let i = 0; i < 12; i++) {
+        const angle = -0.82 + (i / 11) * 1.64;
+        for (let d = 0; d < 88; d += 7) {
+          const gx = Math.sin(angle) * d * 0.85;
+          const gy = 30 - Math.cos(angle) * d;
+          const c = Math.random() > 0.35 ? "#6fe35e" : "#37b54a";
+          addCell(gx + rand(-2, 2), gy + rand(-2, 2), "stem", c, "rgba(95, 235, 90, 0.35)");
+        }
+      }
+
+      // 3) 12 زهرة توليب مكتوب عليها اسم "مريمه"
+      const heads = [
+        [-78, -95], [-46, -118], [-12, -126], [24, -122], [58, -108], [84, -84],
+        [-58, -72], [-24, -88], [14, -90], [50, -78], [-8, -62], [28, -58]
+      ];
+      const nameSeq = ["م", "ر", "ي", "م", "ه"];
+      heads.forEach(([hx, hy], hIdx) => {
+        let charIndex = 0;
+        for (let ry = -20; ry <= 16; ry += 6.5) {
+          const w = ry < -6 ? 18 : 22 - Math.abs(ry) * 0.7;
+          for (let rx = -w; rx <= w; rx += 6.5) {
+            if (Math.random() < 0.12) continue;
+            const shade = ry < -6 ? "#ffd1e6" : (Math.abs(rx) < 8 ? "#ff8cb8" : "#ff5599");
+            const ch = (charIndex % 9 === 0 && hIdx % 2 === 1)
+              ? "♥"
+              : nameSeq[(charIndex + hIdx) % nameSeq.length];
+            charIndex++;
+            addCell(
+              hx + rx + rand(-1.5, 1.5),
+              hy + ry + rand(-1.5, 1.5),
+              "petal",
+              shade,
+              "rgba(255, 90, 155, 0.75)",
+              ch
+            );
+          }
+        }
+      });
+
+      // 4) الشريطة
+      const by = 42;
+      for (let x = -54; x <= 54; x += 7) {
+        for (let y = -10; y <= 10; y += 7) {
+          const isBowLoop = Math.abs(x) > 12;
+          const curve = isBowLoop ? Math.sin(Math.abs(x) / 54 * Math.PI) * 14 : 6;
+          if (Math.abs(y) <= curve) {
+            const col = Math.random() > 0.35 ? "#ff9ec4" : "#ff70a8";
+            addCell(x, by + y, "ribbon", col, "rgba(255, 130, 185, 0.55)");
+          }
+        }
+      }
+      for (let t = 0; t < 44; t += 7) {
+        addCell(-10 - t * 0.45, by + 10 + t, "ribbon", "#ff8ab8", "rgba(255, 130, 185, 0.45)");
+        addCell(10 + t * 0.45, by + 10 + t, "ribbon", "#ff8ab8", "rgba(255, 130, 185, 0.45)");
+      }
+
+      // 5) جزيئات الجملة (تبدأ بعد اكتمال البوكيه)
+      messageParticles = buildMessageParticles(cx, cy, scale);
+
+      // 6) بتلات طايرة
+      for (let i = 0; i < 34; i++) {
+        petals.push({
+          x: rand(0, W),
+          y: rand(0, H),
+          vx: rand(-0.22, 0.22),
+          vy: rand(0.18, 0.55),
+          size: rand(3, 8),
+          alpha: rand(0.3, 0.9),
+          color: Math.random() > 0.4 ? "#ff8cb8" : "#ffe6f2"
+        });
+      }
+
+      startTime = performance.now();
+    }
+
+    function easeOutCubic(t) {
+      return 1 - Math.pow(1 - t, 3);
+    }
+
+    function render(now) {
+      ctx.clearRect(0, 0, W, H);
+      const elapsed = now - startTime;
+      const cx = W * 0.5;
+      const cy = H * 0.41;
+
+      let settledCount = 0;
+      let visibleLetters = 0;
+
+      // حساب مرحلة اللف والتلاشي الكامل بعد اكتمال البوكيه
+      let fadeProgress = 0;
+      if (bouquetDoneAt !== null) {
+        const sinceDone = now - bouquetDoneAt;
+        if (sinceDone > FADE_START_AFTER_DONE) {
+          fadeProgress = Math.min(1, (sinceDone - FADE_START_AFTER_DONE) / FADE_DURATION);
+        }
+        if (sinceDone >= FADE_START_AFTER_DONE + FADE_DURATION + RESTART_PAUSE) {
+          buildBouquet();
+          animId = requestAnimationFrame(render);
+          return;
+        }
+      }
+
+      const globalAlphaMult = 1 - fadeProgress;
+      const spinAngle = fadeProgress * Math.PI * 2.2;
+      const expandScale = 1 + fadeProgress * 0.35;
+
+      // بتلات الخلفية
+      for (const p of petals) {
+        if (!petalsPaused) {
+          p.x += p.vx;
+          p.y += p.vy;
+          if (p.y > H + 12) { p.y = -12; p.x = rand(0, W); }
+          if (p.x < -12) p.x = W + 12;
+          if (p.x > W + 12) p.x = -12;
+        }
+        ctx.save();
+        ctx.globalAlpha = p.alpha * (0.65 + 0.35 * Math.sin(now * 0.003 + p.x)) * (0.35 + 0.65 * globalAlphaMult);
+        ctx.fillStyle = p.color;
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 10;
+        ctx.fillRect(p.x, p.y, p.size, p.size);
+        ctx.restore();
+      }
+
+      // تجميع + لف + تلاشي البوكيه
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const p of particles) {
+        const raw = (elapsed - p.delay) / p.dur;
+        if (raw <= 0) continue;
+        visibleLetters++;
+        const t = Math.min(1, raw);
+        const e = easeOutCubic(t);
+        if (t >= 1) settledCount++;
+
+        const swirlAngle = (1 - e) * p.swirl * Math.PI;
+        const dx = p.sx - p.tx;
+        const dy = p.sy - p.ty;
+        const rx = dx * Math.cos(swirlAngle) - dy * Math.sin(swirlAngle);
+        const ry = dx * Math.sin(swirlAngle) + dy * Math.cos(swirlAngle);
+
+        let x = p.tx + rx * (1 - e);
+        let y = p.ty + ry * (1 - e);
+
+        if (fadeProgress > 0) {
+          const vx = (x - cx) * expandScale;
+          const vy = (y - cy) * expandScale;
+          x = cx + vx * Math.cos(spinAngle) - vy * Math.sin(spinAngle);
+          y = cy + vx * Math.sin(spinAngle) + vy * Math.cos(spinAngle);
+        }
+
+        const alpha = Math.min(1, 0.15 + e * 0.85) * globalAlphaMult;
+        if (alpha <= 0.01) continue;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = p.color;
+        ctx.shadowColor = p.glow;
+        ctx.shadowBlur = p.type === "petal" ? 12 : 4;
+        ctx.font = `bold ${p.size}px "Tahoma", "Courier New", monospace`;
+        ctx.fillText(p.ch, x, y);
+        ctx.restore();
+      }
+
+      const bloomPct = particles.length ? Math.round((settledCount / particles.length) * 100) : 0;
+      if (bloomPct >= 100 && bouquetDoneAt === null) {
+        bouquetDoneAt = now;
+      }
+
+      // تجميع "بحبك يا مريمه" بعد اكتمال البوكيه (وتتلاشى معه في النهاية)
+      if (bouquetDoneAt !== null) {
+        const msgElapsed = now - bouquetDoneAt;
+        for (const m of messageParticles) {
+          const raw = (msgElapsed - m.delay) / m.dur;
+          if (raw <= 0) continue;
+          visibleLetters++;
+          const t = Math.min(1, raw);
+          const e = easeOutCubic(t);
+
+          const swirlAngle = (1 - e) * m.swirl * Math.PI;
+          const dx = m.sx - m.tx;
+          const dy = m.sy - m.ty;
+          const rx = dx * Math.cos(swirlAngle) - dy * Math.sin(swirlAngle);
+          const ry = dx * Math.sin(swirlAngle) + dy * Math.cos(swirlAngle);
+
+          let x = m.tx + rx * (1 - e);
+          let y = m.ty + ry * (1 - e);
+
+          if (fadeProgress > 0) {
+            const msgCenterY = cy + 162 * (Math.min(W, H) / 430);
+            const vx = (x - cx) * (1 + fadeProgress * 0.2);
+            const vy = (y - msgCenterY) * (1 + fadeProgress * 0.2);
+            x = cx + vx * Math.cos(spinAngle * 0.35) - vy * Math.sin(spinAngle * 0.35);
+            y = msgCenterY + vx * Math.sin(spinAngle * 0.35) + vy * Math.cos(spinAngle * 0.35);
+          }
+
+          const alpha = Math.min(1, 0.12 + e * 0.92) * globalAlphaMult;
+          if (alpha <= 0.01) continue;
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = m.color;
+          ctx.shadowColor = m.glow;
+          ctx.shadowBlur = 12;
+          ctx.font = `bold ${m.size}px "Tahoma", "Courier New", monospace`;
+          ctx.fillText(m.ch, x, y);
+          ctx.restore();
+        }
+      }
+
+      hudStats.textContent = `tulips 12   bloom ${bloomPct}%`;
+      hudLetters.textContent = `letters ${visibleLetters.toLocaleString()}`;
+
+      animId = requestAnimationFrame(render);
+    }
+
+    document.getElementById("replayBtn").addEventListener("click", () => {
+      buildBouquet();
+    });
+
+    document.getElementById("pauseBtn").addEventListener("click", (e) => {
+      petalsPaused = !petalsPaused;
+      e.target.textContent = petalsPaused ? "تشغيل البتلات" : "إيقاف البتلات";
+    });
+
+    document.getElementById("fullBtn").addEventListener("click", () => {
+      document.body.classList.toggle("fullscreen");
+      setTimeout(resize, 60);
+    });
+
+    window.addEventListener("resize", resize);
+    resize();
+    animId = requestAnimationFrame(render);
+  </script>
+</body>
+</html>
